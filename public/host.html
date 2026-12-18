@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang=«ru»>
+<html lang="ru">
 <head>
-<meta charset=«utf-8»>
-<meta name=«viewport» content=«width=device-width,initial-scale=1»>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Меломан — ведущий</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; background: #111; color: #eee; font-size: 17px; }
   h3 { margin: 4px 0 10px; }
-  button { background: #2a2a40; color: #eee; border: 0; border-radius: 10px; padding: 12px 14px; margin: 4px 4px 4px 0; font-size: 16px; }
+  button { background: #2a2a40; color: #eee; border: 0; border-radius: 10px; padding: 12px 14px; margin: 4px 4px 4px 0; font-size: 16px; text-align: left; }
   button.on { background: #ffc857; color: #111; }
   .row { margin: 8px 0; }
   .score { font-size: 20px; margin: 10px 0; color: #ffc857; }
@@ -20,85 +20,95 @@
 </head>
 <body>
 <h3>Ведущий</h3>
-<div class=«row» id=«rounds»></div>
-<div class=«row» id=«singer»></div>
-<div class=«row»>
-  <button id=«hide» onclick=«send({type:’hide’})»>Скрыть ТВ</button>
-  <button onclick=«send({type:’reveal’})»>Показать ответы</button>
-  <button onclick=«send({type:’undo’})»>Отменить</button>
+<div class="row" id="rounds"></div>
+<div class="row" id="songs"></div>
+<div class="row" id="singer"></div>
+<div class="row">
+  <button id="hide" onclick="send({type:'hide'})">Скрыть ТВ</button>
+  <button onclick="send({type:'reveal'})">Показать ответы</button>
+  <button onclick="send({type:'undo'})">Отменить</button>
 </div>
-<div class=«score» id=«score»></div>
-<div id=«items»></div>
+<div class="score" id="score"></div>
+<div id="items"></div>
 
-<script src=«/data.js»></script>
+<script src="/data.js"></script>
 <script>
   let S = null;
-  const es = new EventSource(‘/events’);
+  const es = new EventSource('/events');
   es.onmessage = (e) => { S = JSON.parse(e.data); render(); };
 
   function send(cmd) {
-    fetch(‘/api/cmd’, {
-      method: ‘POST’,
-      headers: { ‘Content-Type’: ‘application/json’ },
+    fetch('/api/cmd', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(cmd),
     });
   }
 
   function esc(s) {
-    return String(s).replace(/[&<>»’]/g, (c) => ({ ‘&’: ‘&amp;’, ‘<‘: ‘&lt;’, ‘>’: ‘&gt;’, ‘»’: ‘&quot;’, «’»: ‘&#39;’ })[c]);
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   }
 
-  // Нажатие той же кнопки повторно снимает отметку
+  // Повторное нажатие той же кнопки снимает отметку
   function mark(singer, id, value) {
     const cur = S.state.marks[singer][id];
-    send({ type: ‘mark’, singer, id, value: cur === value ? null : value });
+    send({ type: 'mark', singer, id, value: cur === value ? null : value });
   }
 
   function render() {
     const { state, scores } = S;
     const round = ROUNDS[state.round - 1];
 
-    document.getElementById(‘rounds’).innerHTML = ROUNDS.map((r, i) =>
-      <button class=«${i + 1 === state.round ? ‘on’ : ‘’}» onclick=«send({type:’round’,round:${i + 1}})»>${r.title}</button>
-    ).join(‘’);
+    document.getElementById('rounds').innerHTML = ROUNDS.map((r, i) =>
+      `<button class="${i + 1 === state.round ? 'on' : ''}" onclick="send({type:'round',round:${i + 1}})">${r.title}</button>`
+    ).join('');
 
-    document.getElementById(‘singer’).innerHTML = round.mode === ‘shared’
+    document.getElementById('songs').innerHTML = '<small>Песня:</small><br>' + round.songs.map((s, i) =>
+      `<button class="${state.song === i ? 'on' : ''}" onclick="send({type:'pick',song:${i}})">${i + 1}. ${esc(s.title)} — ${esc(s.artist)}</button>`
+    ).join('');
+
+    document.getElementById('singer').innerHTML = round.mode === 'shared'
       ? [0, 1].map((i) =>
-          <button class=«${i === state.singer ? ‘on’ : ‘’}» onclick=«send({type:’singer’,singer:${i}})»>Игрок ${i + 1}</button>
-        ).join(‘’)
-      : ‘’;
+          `<button class="${i === state.singer ? 'on' : ''}" onclick="send({type:'singer',singer:${i}})">Игрок ${i + 1}</button>`
+        ).join('')
+      : '';
 
-    document.getElementById(‘hide’).textContent = state.tvHidden ? ‘Показать ТВ’ : ‘Скрыть ТВ’;
+    document.getElementById('hide').textContent = state.tvHidden ? 'Показать ТВ' : 'Скрыть ТВ';
 
-    document.getElementById(‘score’).textContent = round.mode === ‘shared’
-      ? Команда: ${scores.team}
-      : Игрок 1: ${scores.players[0]} · Игрок 2: ${scores.players[1]};
+    document.getElementById('score').textContent = round.mode === 'shared'
+      ? `Команда: ${scores.team}`
+      : `Игрок 1: ${scores.players[0]} · Игрок 2: ${scores.players[1]}`;
 
-    // Список слов для проверки ведущим
+    if (state.song === null) {
+      document.getElementById('items').innerHTML = '<small>Сначала выберите песню, чтобы увидеть слова.</small>';
+      return;
+    }
+
+    const song = round.songs[state.song];
     const items = [];
-    round.verses.forEach((v, vi) => {
-      if (round.mode === ‘shared’ && vi > 0) return;
-      const singer = round.mode === ‘shared’ ? state.singer : v.singer;
+    song.verses.forEach((v, vi) => {
+      if (round.mode === 'shared' && vi > 0) return;
+      const singer = round.mode === 'shared' ? state.singer : v.singer;
       v.lines.forEach((line) => {
         line.replace(/\[\[([^:\]]+):([^\]]+)\]\]/g, (_, id, content) => {
-          const [correct, fake] = content.split(‘|’);
+          const [correct, fake] = content.split('|');
           items.push({ id, singer, correct, fake });
-          return ‘’;
+          return '';
         });
       });
     });
 
-    document.getElementById(‘items’).innerHTML = items.map((it) => {
+    document.getElementById('items').innerHTML = items.map((it) => {
       const m = state.marks[it.singer][it.id];
-      const cls = m === true ? ‘ok’ : m === false ? ‘bad’ : ‘’;
-      const fake = it.fake ?  <small>(подмена: ${esc(it.fake)})</small> : ‘’;
-      return `<div class=«item ${cls}»>
-        <span class=«word»>${esc(it.correct)}</span>${fake}
+      const cls = m === true ? 'ok' : m === false ? 'bad' : '';
+      const fake = it.fake ? ` <small>(подмена: ${esc(it.fake)})</small>` : '';
+      return `<div class="item ${cls}">
+        <span class="word">${esc(it.correct)}</span>${fake}
         <small>Игрок ${it.singer + 1}</small>
-        <button onclick=«mark(${it.singer},’${it.id}’,true)»>✔</button>
-        <button onclick=«mark(${it.singer},’${it.id}’,false)»>✘</button>
+        <button onclick="mark(${it.singer},'${it.id}',true)">✔</button>
+        <button onclick="mark(${it.singer},'${it.id}',false)">✘</button>
       </div>`;
-    }).join(‘’);
+    }).join('');
   }
 </script>
 </body>

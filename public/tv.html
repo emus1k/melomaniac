@@ -11,6 +11,8 @@
     display: flex; flex-direction: column; justify-content: center;
   }
   h1 { color: #ffc857; font-size: 3.2vh; margin: 0 0 3vh; }
+  .sub { color: #ffc857; font-size: 3.4vh; margin-bottom: 2vh; }
+  .opt { font-size: 4.6vh; margin: 1.5vh 0; }
   .verse { font-size: 4.4vh; line-height: 1.7; margin-bottom: 3vh; }
   .blank { display: inline-block; min-width: 6em; border-bottom: 3px solid #ffc857; }
   .answer { color: #7cfc90; font-weight: bold; }
@@ -55,17 +57,28 @@
       return;
     }
 
-    // В 'shared' оба игрока поют один куплет
-    const verses = round.mode === 'shared' ? [round.verses[0]] : round.verses;
+    // Песня ещё не выбрана: показываем два варианта
+    if (state.song === null) {
+      c.innerHTML =
+        '<div class="sub">Команда выбирает песню:</div>' +
+        round.songs.map((s, i) =>
+          `<div class="opt">${i + 1}. ${esc(s.title)} — ${esc(s.artist)}</div>`
+        ).join('');
+      return;
+    }
+
+    const song = round.songs[state.song];
+    const verses = round.mode === 'shared' ? [song.verses[0]] : song.verses;
+    const scoreText = round.mode === 'shared'
+      ? `Команда: ${scores.team}`
+      : `Игрок 1: ${scores.players[0]} · Игрок 2: ${scores.players[1]}`;
+
     c.innerHTML =
-      verses
-        .map((v) => `<div class="verse">${v.lines.map((l) => renderLine(l, state.revealed) + '<br>').join('')}</div>`)
-        .join('') +
-      `<div class="score">${
-        round.mode === 'shared'
-          ? `Команда: ${scores.team}`
-          : `Игрок 1: ${scores.players[0]} · Игрок 2: ${scores.players[1]}`
-      }</div>`;
+      `<div class="sub">${esc(song.title)} — ${esc(song.artist)}</div>` +
+      verses.map((v) =>
+        `<div class="verse">${v.lines.map((l) => renderLine(l, state.revealed) + '<br>').join('')}</div>`
+      ).join('') +
+      `<div class="score">${scoreText}</div>`;
   }
 
   const es = new EventSource('/events');
