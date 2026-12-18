@@ -1,5 +1,5 @@
 // Локальный сервер игры «Меломан». Запуск: node server.js
-// ТВ открывает http://<IP компьютера>:3000/tv, телефон ведущего — http://<IP>:3000/host
+// ТВ открывает /tv, телефон ведущего — /host
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -11,11 +11,12 @@ const PORT = process.env.PORT || 3000;
 
 const freshState = (round = 1) => ({
   round,
+  song: null,         // индекс выбранной песни (0 или 1), null — ещё не выбрана
   singer: 0,          // для раунда 'shared': кто поёт сейчас (0 или 1)
   revealed: false,    // показаны ли правильные слова
-  tvHidden: false,    // скрыт ли экран ТВ (для второго игрока в раунде 3)
-  marks: { 0: {}, 1: {} }, // marks[игрок][id] = true | false
-  history: [],        // стек для отмены
+  tvHidden: false,    // скрыт ли экран ТВ
+  marks: { 0: {}, 1: {} },
+  history: [],
 });
 
 let state = freshState();
@@ -30,16 +31,17 @@ function blankIds(lines) {
 }
 
 function computeScores(s) {
-  const round = ROUNDS[s.round - 1];
   const players = [0, 0];
   let team = 0;
+  if (s.song === null) return { players, team };
+  const round = ROUNDS[s.round - 1];
+  const song = round.songs[s.song];
   if (round.mode === 'shared') {
-    // Засчитываются только слова, совпавшие у обоих игроков
-    for (const id of blankIds(round.verses[0].lines)) {
+    for (const id of blankIds(song.verses[0].lines)) {
       if (s.marks[0][id] === true && s.marks[1][id] === true) team++;
     }
   } else {
-    for (const v of round.verses) {
+    for (const v of song.verses) {
       for (const id of blankIds(v.lines)) {
         if (s.marks[v.singer][id] === true) players[v.singer]++;
       }
@@ -52,6 +54,15 @@ function apply(cmd) {
   switch (cmd.type) {
     case 'round':
       if (cmd.round >= 1 && cmd.round <= ROUNDS.length) state = freshState(cmd.round);
+      break;
+    case 'pick':
+      if (cmd.song === 0 || cmd.song === 1) {
+        state.song = cmd.song;
+        state.marks = { 0: {}, 1: {} };
+        state.history = [];
+        state.revealed = false;
+        state.singer = 0;
+      }
       break;
     case 'singer':
       state.singer = cmd.singer ? 1 : 0;
@@ -153,13 +164,4 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Меломан запущен на порту ${PORT}`);
-  const ips = Object.values(os.networkInterfaces())
-    .flat()
-    .filter((i) => i && i.family === 'IPv4' && !i.internal)
-    .map((i) => i.address);
-  for (const ip of ips) {
-    console.log(`  ТВ:      http://${ip}:${PORT}/tv`);
-    console.log(`  Ведущий: http://${ip}:${PORT}/host`);
-  }
-  if (!ips.length) console.log(`  Откройте http://localhost:${PORT}/tv и /host`);
 });
