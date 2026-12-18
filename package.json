@@ -1,0 +1,12 @@
+{
+  "name": "melomaniac",
+  "version": "1.0.0",
+  "description": "Меломан: игра для ТВ и телефона ведущего",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
