@@ -138,7 +138,7 @@
     c.innerHTML =
       `<div class="sub">${esc(song.title)} — ${esc(song.artist)}</div>` +
       `<div class="karaoke">${body}</div>` +
-      `<div class="score">${scoreText}</div>`;
+      (state.revealed ? `<div class="score">${scoreText}</div>` : '');
   }
 
   const es = new EventSource('/events');
