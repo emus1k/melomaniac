@@ -9,6 +9,7 @@
   h3 { margin: 4px 0 10px; }
   button { background: #2a2a40; color: #eee; border: 0; border-radius: 10px; padding: 12px 14px; margin: 4px 4px 4px 0; font-size: 16px; text-align: left; }
   button.on { background: #ffc857; color: #111; }
+  button.go { background: #2f7d4a; font-weight: bold; }
   .row { margin: 8px 0; }
   .score { font-size: 20px; margin: 10px 0; color: #ffc857; }
   .item { padding: 10px; border-radius: 10px; background: #1c1c2e; margin: 8px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -22,6 +23,10 @@
 <h3>Ведущий</h3>
 <div class="row" id="rounds"></div>
 <div class="row" id="songs"></div>
+<div class="row">
+  <button class="go" onclick="send({type:'start'})">▶ Старт</button>
+  <button onclick="send({type:'stop'})">■ Стоп</button>
+</div>
 <div class="row" id="singer"></div>
 <div class="row">
   <button id="hide" onclick="send({type:'hide'})">Скрыть ТВ</button>

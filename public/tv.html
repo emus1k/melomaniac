@@ -13,41 +13,86 @@
   h1 { color: #ffc857; font-size: 3.2vh; margin: 0 0 3vh; }
   .sub { color: #ffc857; font-size: 3.4vh; margin-bottom: 2vh; }
   .opt { font-size: 4.6vh; margin: 1.5vh 0; }
-  .verse { font-size: 4.4vh; line-height: 1.7; margin-bottom: 3vh; }
-  .blank { display: inline-block; min-width: 6em; border-bottom: 3px solid #ffc857; }
+  .karaoke { font-size: 5vh; line-height: 1.7; min-height: 30vh; }
+  .line { margin-bottom: 1vh; }
+  .w { color: #ffffff; }
+  .w.sung { color: #ffc857; }
+  .blank { display: inline-block; min-width: 4em; border-bottom: 3px solid #ffc857; }
   .answer { color: #7cfc90; font-weight: bold; }
   .fake { color: #ff8fa3; }
   .hidden { font-size: 6vh; text-align: center; color: #666; }
   .score { font-size: 3.4vh; color: #ffc857; margin-top: 2vh; }
+  .wait { font-size: 4vh; color: #aaa; }
 </style>
 </head>
 <body>
 <h1 id="title"></h1>
 <div id="content"></div>
+<audio id="player" preload="auto"></audio>
 <script src="/data.js"></script>
 <script>
+  const DEFAULT_DURATION = 40; // сек. на отрывок, если не задано в песне
+  const player = document.getElementById('player');
+  let last = null;        // последнее состояние с сервера
+  let offset = 0;         // разница часов сервера и ТВ
+  let lastStart = null;   // чтобы не запускать звук дважды
+
   function esc(s) {
     return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
   }
 
-  function renderLine(line, revealed) {
-    return line.split(/(\[\[[^\]]+\]\])/).map((part) => {
+  // Слово с пропуском/подменой: что показать на экране
+  function renderChunk(chunk, revealed) {
+    return chunk.split(/(\[\[[^\]]+\]\])/).map((part) => {
       const m = part.match(/^\[\[([^:\]]+):([^\]]+)\]\]$/);
       if (!m) return esc(part);
       const content = m[2];
       if (content.includes('|')) {
         const [correct, fake] = content.split('|');
+        // Подмена выглядит как обычное слово: никакого отличия по цвету или шрифту
         return revealed
           ? `<span class="answer">${esc(correct)}</span>`
-          : `<span class="fake">${esc(fake)}</span>`;
+          : esc(fake);
       }
       return revealed
         ? `<span class="answer">${esc(content)}</span>`
-        : `<span class="blank">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span>`;
+        : `<span class="blank">&nbsp;&nbsp;&nbsp;&nbsp;</span>`;
     }).join('');
   }
 
-  function render({ state, scores }) {
+  // Разбивка текста на строки и слова с номерами (для тайминга)
+  function layout(verses) {
+    let idx = 0;
+    const lines = [];
+    for (const v of verses) {
+      for (const line of v.lines) {
+        const words = line.split(' ').filter(Boolean).map((chunk) => ({ chunk, wi: idx++ }));
+        lines.push({ words, start: words[0].wi });
+      }
+    }
+    return { lines, total: idx };
+  }
+
+  function elapsed(state) {
+    if (!state.startedAt) return null;
+    return (Date.now() + offset - state.startedAt) / 1000;
+  }
+
+  // Звук: запускаем при новом старте, останавливаем при стопе
+  function handleAudio(state, song) {
+    if (state.startedAt === lastStart) return;
+    lastStart = state.startedAt;
+    if (!state.startedAt) { player.pause(); return; }
+    if (song && song.audio) {
+      player.src = song.audio;
+      player.currentTime = 0;
+      player.play().catch(() => {});
+    }
+  }
+
+  function render() {
+    if (!last) return;
+    const { state, scores } = last;
     const round = ROUNDS[state.round - 1];
     document.getElementById('title').textContent = round.title;
     const c = document.getElementById('content');
@@ -57,32 +102,57 @@
       return;
     }
 
-    // Песня ещё не выбрана: показываем два варианта
     if (state.song === null) {
       c.innerHTML =
         '<div class="sub">Команда выбирает песню:</div>' +
-        round.songs.map((s, i) =>
-          `<div class="opt">${i + 1}. ${esc(s.title)} — ${esc(s.artist)}</div>`
-        ).join('');
+        round.songs.map((s, i) => `<div class="opt">${i + 1}. ${esc(s.title)} — ${esc(s.artist)}</div>`).join('');
       return;
     }
 
     const song = round.songs[state.song];
     const verses = round.mode === 'shared' ? [song.verses[0]] : song.verses;
+    const { lines, total } = layout(verses);
+    const duration = song.duration || DEFAULT_DURATION;
+    const perWord = duration / total;
+    const t = elapsed(state);
+    const sungCount = t === null ? 0 : Math.min(total, Math.floor(Math.max(0, t) / perWord));
     const scoreText = round.mode === 'shared'
       ? `Команда: ${scores.team}`
       : `Игрок 1: ${scores.players[0]} · Игрок 2: ${scores.players[1]}`;
 
+    let body;
+    if (state.startedAt === null) {
+      body = '<div class="wait">Песня готова, ждём старт</div>';
+    } else {
+      // Показываем уже начатые строки (при показе ответов — все)
+      let visible = lines.filter((ln) => ln.start <= sungCount);
+      if (!state.revealed) visible = visible.slice(-4);
+      else visible = lines;
+      body = visible.map((ln) =>
+        `<div class="line">${ln.words.map((w) =>
+          `<span class="w ${w.wi < sungCount ? 'sung' : ''}">${renderChunk(w.chunk, state.revealed)}</span>`
+        ).join(' ')}</div>`
+      ).join('');
+    }
+
     c.innerHTML =
       `<div class="sub">${esc(song.title)} — ${esc(song.artist)}</div>` +
-      verses.map((v) =>
-        `<div class="verse">${v.lines.map((l) => renderLine(l, state.revealed) + '<br>').join('')}</div>`
-      ).join('') +
+      `<div class="karaoke">${body}</div>` +
       `<div class="score">${scoreText}</div>`;
   }
 
   const es = new EventSource('/events');
-  es.onmessage = (e) => render(JSON.parse(e.data));
+  es.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    offset = data.serverNow - Date.now();
+    last = data;
+    const round = ROUNDS[data.state.round - 1];
+    const song = data.state.song === null ? null : round.songs[data.state.song];
+    handleAudio(data.state, song);
+    render();
+  };
+  // Обновляем подсветку в такт музыке
+  setInterval(() => { if (last && last.state.startedAt) render(); }, 150);
 </script>
 </body>
 </html>
