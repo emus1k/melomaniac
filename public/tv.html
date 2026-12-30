@@ -19,6 +19,7 @@
   .w.sung { color: #ffc857; }
   .blank { display: inline-block; min-width: 4em; border-bottom: 3px solid #ffc857; }
   .answer { color: #7cfc90; font-weight: bold; }
+  .fake { color: #ff8fa3; }
   .hidden { font-size: 6vh; text-align: center; color: #666; }
   .score { font-size: 3.4vh; color: #ffc857; margin-top: 2vh; }
   .wait { font-size: 4vh; color: #aaa; }
@@ -28,18 +29,19 @@
 <h1 id="title"></h1>
 <div id="content"></div>
 <audio id="player" preload="auto"></audio>
+<script src="/data.js"></script>
 <script>
-  const DEFAULT_DURATION = 40;
+  const DEFAULT_DURATION = 40; // сек. на отрывок, если не задано в песне
   const player = document.getElementById('player');
-  let last = null;
-  let offset = 0;
-  let lastStart = null;
+  let last = null;        // последнее состояние с сервера
+  let offset = 0;         // разница часов сервера и ТВ
+  let lastStart = null;   // чтобы не запускать звук дважды
 
   function esc(s) {
     return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
   }
 
-  // Слово с пропуском или подменой: что показать на экране
+  // Слово с пропуском/подменой: что показать на экране
   function renderChunk(chunk, revealed) {
     return chunk.split(/(\[\[[^\]]+\]\])/).map((part) => {
       const m = part.match(/^\[\[([^:\]]+):([^\]]+)\]\]$/);
@@ -47,8 +49,10 @@
       const content = m[2];
       if (content.includes('|')) {
         const [correct, fake] = content.split('|');
-        // Подмена выглядит как обычное слово, пока не показаны ответы
-        return revealed ? `<span class="answer">${esc(correct)}</span>` : esc(fake);
+        // Подмена выглядит как обычное слово: никакого отличия по цвету или шрифту
+        return revealed
+          ? `<span class="answer">${esc(correct)}</span>`
+          : esc(fake);
       }
       return revealed
         ? `<span class="answer">${esc(content)}</span>`
@@ -56,7 +60,7 @@
     }).join('');
   }
 
-  // Строки и слова с номерами для тайминга
+  // Разбивка текста на строки и слова с номерами (для тайминга)
   function layout(verses) {
     let idx = 0;
     const lines = [];
@@ -74,12 +78,13 @@
     return (Date.now() + offset - state.startedAt) / 1000;
   }
 
-  function handleAudio(state, cur) {
+  // Звук: запускаем при новом старте, останавливаем при стопе
+  function handleAudio(state, song) {
     if (state.startedAt === lastStart) return;
     lastStart = state.startedAt;
     if (!state.startedAt) { player.pause(); return; }
-    if (cur && cur.audio) {
-      player.src = cur.audio;
+    if (song && song.audio) {
+      player.src = song.audio;
       player.currentTime = 0;
       player.play().catch(() => {});
     }
@@ -87,8 +92,9 @@
 
   function render() {
     if (!last) return;
-    const { state, view, scores } = last;
-    document.getElementById('title').textContent = view.roundTitle;
+    const { state, scores } = last;
+    const round = ROUNDS[state.round - 1];
+    document.getElementById('title').textContent = round.title;
     const c = document.getElementById('content');
 
     if (state.tvHidden) {
@@ -96,20 +102,21 @@
       return;
     }
 
-    if (!view.current) {
+    if (state.song === null) {
       c.innerHTML =
         '<div class="sub">Команда выбирает песню:</div>' +
-        view.options.map((s, i) => `<div class="opt">${i + 1}. ${esc(s.title)} — ${esc(s.artist)}</div>`).join('');
+        round.songs.map((s, i) => `<div class="opt">${i + 1}. ${esc(s.title)} — ${esc(s.artist)}</div>`).join('');
       return;
     }
 
-    const cur = view.current;
-    const verses = view.mode === 'shared' ? [cur.verses[0]] : cur.verses;
+    const song = round.songs[state.song];
+    const verses = round.mode === 'shared' ? [song.verses[0]] : song.verses;
     const { lines, total } = layout(verses);
-    const perWord = (cur.duration || DEFAULT_DURATION) / total;
+    const duration = song.duration || DEFAULT_DURATION;
+    const perWord = duration / total;
     const t = elapsed(state);
     const sungCount = t === null ? 0 : Math.min(total, Math.floor(Math.max(0, t) / perWord));
-    const scoreText = view.mode === 'shared'
+    const scoreText = round.mode === 'shared'
       ? `Команда: ${scores.team}`
       : `Игрок 1: ${scores.players[0]} · Игрок 2: ${scores.players[1]}`;
 
@@ -117,9 +124,10 @@
     if (state.startedAt === null) {
       body = '<div class="wait">Песня готова, ждём старт</div>';
     } else {
+      // Показываем уже начатые строки (при показе ответов — все)
       let visible = lines.filter((ln) => ln.start <= sungCount);
-      visible = state.revealed ? visible : visible.slice(-4);
-      if (state.revealed) visible = lines;
+      if (!state.revealed) visible = visible.slice(-4);
+      else visible = lines;
       body = visible.map((ln) =>
         `<div class="line">${ln.words.map((w) =>
           `<span class="w ${w.wi < sungCount ? 'sung' : ''}">${renderChunk(w.chunk, state.revealed)}</span>`
@@ -128,7 +136,7 @@
     }
 
     c.innerHTML =
-      `<div class="sub">${esc(cur.title)} — ${esc(cur.artist)}</div>` +
+      `<div class="sub">${esc(song.title)} — ${esc(song.artist)}</div>` +
       `<div class="karaoke">${body}</div>` +
       (state.revealed ? `<div class="score">${scoreText}</div>` : '');
   }
@@ -138,9 +146,12 @@
     const data = JSON.parse(e.data);
     offset = data.serverNow - Date.now();
     last = data;
-    handleAudio(data.state, data.view.current);
+    const round = ROUNDS[data.state.round - 1];
+    const song = data.state.song === null ? null : round.songs[data.state.song];
+    handleAudio(data.state, song);
     render();
   };
+  // Обновляем подсветку в такт музыке
   setInterval(() => { if (last && last.state.startedAt) render(); }, 150);
 </script>
 </body>
